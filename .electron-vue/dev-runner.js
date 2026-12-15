@@ -6,11 +6,15 @@ const path = require('path')
 const { say } = require('cfonts')
 const { spawn } = require('child_process')
 const webpack = require('webpack')
-const WebpackDevServer = require('webpack-dev-server')
 const webpackHotMiddleware = require('webpack-hot-middleware')
 
 const mainConfig = require('./webpack.main.config')
 const rendererConfig = require('./webpack.renderer.config')
+
+// Reuse the locked HTTP middleware without loading the old SPDY server.
+const devServerPath = path.dirname(require.resolve('webpack-dev-server/package.json'))
+const express = require(require.resolve('express', { paths: [devServerPath] }))
+const webpackDevMiddleware = require(require.resolve('webpack-dev-middleware', { paths: [devServerPath] }))
 
 let electronProcess = null
 let manualRestart = false
@@ -59,21 +63,20 @@ function startRenderer () {
       logStats('Renderer', stats)
     })
 
-    const server = new WebpackDevServer(
-      compiler,
-      {
-        contentBase: path.join(__dirname, '../'),
-        quiet: true,
-        before (app, ctx) {
-          app.use(hotMiddleware)
-          ctx.middleware.waitUntilValid(() => {
-            resolve()
-          })
-        }
-      }
-    )
+    const app = express()
+    const middleware = webpackDevMiddleware(compiler, { publicPath: '/', quiet: true })
+    app.use((req, res, next) => {
+      if (['127.0.0.1:9080', 'localhost:9080'].includes(req.headers.host)) next()
+      else res.sendStatus(403)
+    })
+    app.use(hotMiddleware)
+    app.use(middleware)
+    app.use('/static', express.static(path.join(__dirname, '../static')))
 
-    server.listen(9080)
+    const server = app.listen(9080, '127.0.0.1', () => {
+      middleware.waitUntilValid(() => resolve())
+    })
+    server.once('error', reject)
   })
 }
 
@@ -114,7 +117,9 @@ function startMain () {
 }
 
 function startElectron () {
-  electronProcess = spawn(electron, ['--inspect=5858', '.'])
+  const env = { ...process.env }
+  delete env.ELECTRON_RUN_AS_NODE
+  electronProcess = spawn(electron, ['--inspect=5858', '.'], { env })
 
   electronProcess.stdout.on('data', data => {
     electronLog(data, 'blue')
@@ -123,8 +128,8 @@ function startElectron () {
     electronLog(data, 'red')
   })
 
-  electronProcess.on('close', () => {
-    if (!manualRestart) process.exit()
+  electronProcess.on('close', code => {
+    if (!manualRestart) process.exit(code === null ? 1 : code)
   })
 }
 
@@ -172,6 +177,7 @@ function init () {
     })
     .catch(err => {
       console.error(err)
+      process.exit(1)
     })
 }
 

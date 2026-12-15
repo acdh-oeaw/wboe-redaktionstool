@@ -5,13 +5,13 @@
 #### Build Setup
 
 ``` bash
-# install dependencies
-npm install
+# install the versions from package-lock.json
+npm ci
 
-# serve with hot reload at localhost:9080
+# start Electron with hot reload at 127.0.0.1:9080
 npm run dev
 
-# build electron application for production
+# build for the current platform (AppImage on Linux, installer on Windows)
 npm run build
 
 # run unit & end-to-end tests
